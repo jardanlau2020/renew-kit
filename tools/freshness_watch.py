@@ -144,8 +144,9 @@ def main() -> int:
         if row["verdict"] == "ERROR":
             print(f"| {row['repo']} | ERROR | - | - | - | - | {row['detail']} |")
             continue
+        age_txt = "-" if row["sched_age"] is None else f"{row['sched_age']}h"
         print(
-            f"| {row['repo']} | {row['verdict']} | {row['sched_total']} | {row['sched_age']}h ago | "
+            f"| {row['repo']} | {row['verdict']} | {row['sched_total']} | {age_txt} ago | "
             f"{row['last_sched']} | {row['last_commit']} | {row['detail']} |"
         )
 
