@@ -19,9 +19,6 @@ on:
         description: 'Max acceptable hours since last schedule run'
         required: false
         default: '36'
-  push:
-    branches:
-      - feat/freshness-watch
 
 permissions:
   contents: read
