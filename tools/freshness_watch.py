@@ -158,8 +158,8 @@ def main() -> int:
     print("| repo | verdict | sched_total | schedule | last schedule | last commit | detail |")
     print("|---|---|---|---|---|---|---|")
     for row in rows:
-        if row["verdict"] == "ERROR":
-            print(f"| {row['repo']} | ERROR | - | - | - | - | {row['detail']} |")
+        if row["verdict"] in ("ERROR", "RATE-LIMIT"):
+            print(f"| {row['repo']} | {row['verdict']} | - | - | - | - | {row['detail']} |")
             continue
         age_txt = "-" if row["sched_age"] is None else f"{row['sched_age']}h"
         print(
