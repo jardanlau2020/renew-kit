@@ -3,7 +3,7 @@
 
 Why this exists: a repo can have Actions fully stopped while its output keeps
 being updated by something else (an external host pushing with a PAT). The run
-list then looks 'stalled' while the service is fine, or worse: the external
+list then looks "stalled" while the service is fine, or worse: the external
 pusher stops and nobody hears about it. Judging by run history alone misses
 both cases.
 
@@ -11,9 +11,15 @@ Verdict per repo:
   LIVE      last schedule run within expected window
   FROZEN    no recent schedule run, but commits still fresh -> external pusher
   STALLED   no recent schedule run and commits stale -> nobody is running it
-  NO-SCHED  repo has no schedule runs at all
+  NO-SCHED  repo declares a cron but has no event=schedule run on record
 
-Read-only: GET requests only. Exit code 1 if any FROZEN / STALLED / stale.
+NO-SCHED is an alert, not a pass: a repo that declares cron and never ran it is
+exactly the silent-failure shape this watch exists for. One caveat is reported
+in the detail text: repos whose workflow runs `gh run delete` keep only the last
+N runs, so an empty schedule history can also mean "records were destroyed",
+not "it never ran". Check the workflow before concluding.
+
+Read-only: GET requests only. Exit code 1 if any repo needs attention.
 """
 from __future__ import annotations
 
@@ -22,7 +28,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 OWNER = os.environ.get("WATCH_OWNER", "jardanlau2020")
 REPOS = [r.strip() for r in os.environ.get("WATCH_REPOS", "freesub").split(",") if r.strip()]
@@ -31,6 +37,7 @@ SCHED_MAX_H = float(os.environ.get("SCHED_MAX_H", "36"))
 TOKEN = os.environ.get("WATCH_TOKEN", "").strip()
 
 API = "https://api.github.com"
+SELF_DELETE_NOTE = "or the repo deletes its own run history (gh run delete) - check the workflow"
 
 
 def get(path: str):
@@ -67,15 +74,19 @@ def check(repo: str, now: datetime) -> dict:
     if meta is None:
         return {"repo": repo, "verdict": "ERROR", "detail": f"repo metadata HTTP {code}", "bad": True}
 
-    runs, rcode = get(f"/repos/{OWNER}/{repo}/actions/runs?per_page=30")
+    # Server-side filter: ask for the newest schedule run directly instead of
+    # scanning the last N runs. A busy repo (pushes/dispatches) can easily push
+    # every schedule run out of a 30-item window and fake a FROZEN verdict.
+    runs, rcode = get(f"/repos/{OWNER}/{repo}/actions/runs?event=schedule&per_page=1")
     last_sched = None
     last_sched_concl = "-"
-    if runs:
-        for run in runs.get("workflow_runs", []):
-            if run.get("event") == "schedule":
-                last_sched = parse_ts(run.get("created_at"))
-                last_sched_concl = run.get("conclusion") or "?"
-                break
+    sched_total = 0
+    if rcode == 200 and runs:
+        sched_total = runs.get("total_count", 0)
+        items = runs.get("workflow_runs") or []
+        if items:
+            last_sched = parse_ts(items[0].get("created_at"))
+            last_sched_concl = items[0].get("conclusion") or "?"
 
     commits, ccode = get(f"/repos/{OWNER}/{repo}/commits?per_page=1")
     last_commit = None
@@ -88,10 +99,12 @@ def check(repo: str, now: datetime) -> dict:
     sched_age = hours_since(last_sched, now)
     commit_age = hours_since(last_commit, now)
 
-    if last_sched is None:
-        verdict = "NO-SCHED" if rcode == 200 else "ERROR"
-        bad = verdict == "ERROR"
-        detail = "no event=schedule run in last 30 runs" if rcode == 200 else f"runs HTTP {rcode}"
+    if rcode != 200:
+        verdict, bad = "ERROR", True
+        detail = f"runs API HTTP {rcode}"
+    elif last_sched is None:
+        verdict, bad = "NO-SCHED", True
+        detail = f"cron declared but no event=schedule run on record (total={sched_total}); {SELF_DELETE_NOTE}"
     elif sched_age is not None and sched_age <= SCHED_MAX_H:
         verdict, bad = "LIVE", False
         detail = f"last schedule {sched_age}h ago ({last_sched_concl})"
@@ -108,6 +121,7 @@ def check(repo: str, now: datetime) -> dict:
         "detail": detail,
         "sched_age": sched_age,
         "commit_age": commit_age,
+        "sched_total": sched_total,
         "last_sched": last_sched.strftime("%Y-%m-%d %H:%MZ") if last_sched else "-",
         "last_commit": last_commit.strftime("%Y-%m-%d %H:%MZ") if last_commit else "-",
         "bad": bad,
@@ -119,20 +133,24 @@ def main() -> int:
     print(f"# Freshness Watch  (now {now.strftime('%Y-%m-%d %H:%M:%SZ')})")
     print(f"# thresholds: schedule_max={SCHED_MAX_H}h  commit_fresh_max={FRESH_MAX_H}h")
     print(f"# auth: {'token' if TOKEN else 'anonymous (60 req/h limit)'}")
+    print(f"# query: /actions/runs?event=schedule&per_page=1 (server-side filter)")
     print()
 
     rows = [check(repo, now) for repo in REPOS]
 
-    print("| repo | verdict | schedule | last schedule | last commit | detail |")
-    print("|---|---|---|---|---|---|")
+    print("| repo | verdict | sched_total | schedule | last schedule | last commit | detail |")
+    print("|---|---|---|---|---|---|---|")
     for row in rows:
         if row["verdict"] == "ERROR":
-            print(f"| {row['repo']} | ERROR | - | - | - | {row['detail']} |")
+            print(f"| {row['repo']} | ERROR | - | - | - | - | {row['detail']} |")
             continue
         print(
-            f"| {row['repo']} | {row['verdict']} | {row['sched_age']}h ago | "
+            f"| {row['repo']} | {row['verdict']} | {row['sched_total']} | {row['sched_age']}h ago | "
             f"{row['last_sched']} | {row['last_commit']} | {row['detail']} |"
         )
+
+    print()
+    print("bad flags: " + ", ".join(f"{r['repo']}={r['bad']}" for r in rows))
 
     bad = [r for r in rows if r["bad"]]
     print()
