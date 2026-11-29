@@ -25,10 +25,6 @@ on:
         description: 'Max acceptable hours since last schedule run'
         required: false
         default: '36'
-  # validation-only trigger on this feature branch; drop before merge
-  push:
-    branches:
-      - feat/freshness-watch
 
 permissions:
   contents: read
