@@ -50,6 +50,12 @@ def get(path: str):
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8")), resp.status
     except urllib.error.HTTPError as e:
+        # 403 + remaining=0 means OUR quota ran out, not that the repo is broken.
+        # Reporting that as a repo error would be a false alarm of exactly the
+        # kind this tool is meant to catch.
+        if e.code == 403 and (e.headers.get("X-RateLimit-Remaining") == "0" or
+                              "rate limit" in (e.read() or b"").decode("utf-8", "ignore").lower()):
+            return None, 4030
         return None, e.code
     except Exception as e:  # noqa: BLE001 - report, never crash the whole run
         print(f"  ! request failed {path}: {e}")
@@ -71,6 +77,13 @@ def hours_since(ts: datetime | None, now: datetime) -> float | None:
 
 def check(repo: str, now: datetime) -> dict:
     meta, code = get(f"/repos/{OWNER}/{repo}")
+    if code == 4030:
+        return {
+            "repo": repo,
+            "verdict": "RATE-LIMIT",
+            "detail": "HTTP 403 quota exhausted for this runner - repo health UNKNOWN, set WATCH_TOKEN",
+            "bad": True,
+        }
     if meta is None:
         return {"repo": repo, "verdict": "ERROR", "detail": f"repo metadata HTTP {code}", "bad": True}
 
@@ -132,7 +145,11 @@ def main() -> int:
     now = datetime.now(timezone.utc)
     print(f"# Freshness Watch  (now {now.strftime('%Y-%m-%d %H:%M:%SZ')})")
     print(f"# thresholds: schedule_max={SCHED_MAX_H}h  commit_fresh_max={FRESH_MAX_H}h")
-    print(f"# auth: {'token' if TOKEN else 'anonymous (60 req/h limit)'}")
+    if TOKEN:
+        print("# auth: token")
+    else:
+        print("# auth: ANONYMOUS - 60 req/h per IP, shared hosted-runner IPs often exhaust it.")
+        print("#       RATE-LIMIT rows below mean quota, NOT repo breakage. Set WATCH_TOKEN to fix.")
     print(f"# query: /actions/runs?event=schedule&per_page=1 (server-side filter)")
     print()
 
