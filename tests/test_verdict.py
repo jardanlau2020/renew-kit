@@ -9,6 +9,8 @@
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import tempfile
 from pathlib import Path
@@ -80,13 +82,34 @@ def test_no_target_turns_job_red(monkeypatch):
     assert verdict.main([]) == 1
 
 
-def test_unverified_results_stay_green(monkeypatch):
-    """UNKNOWN / TRANSIENT / SKIPPED 不标红 —— 缺结果不等于坏结果。"""
+def test_transient_skipped_max_stay_green(monkeypatch):
+    """TRANSIENT / SKIPPED / ALREADY_MAX / NEEDS_HUMAN 不标红 —— 各有明确正常语义。"""
     tmp = _tmpdir()
     _clean(monkeypatch, tmp)
-    for o in (Outcome.UNKNOWN, Outcome.TRANSIENT, Outcome.SKIPPED, Outcome.ALREADY_MAX):
+    for o in (Outcome.TRANSIENT, Outcome.SKIPPED, Outcome.ALREADY_MAX,
+              Outcome.NEEDS_HUMAN):
         verdict.record(o)
         assert verdict.main([]) == 0, o
+
+
+def test_unknown_turns_job_red_with_its_own_message(monkeypatch):
+    """v0.7.0 回归：节点迁移 → API 404 → DOM 读不到 → UNKNOWN，曾经是绿勾。
+
+    实证背景：ACLClouds 2026-12-11，`214df9c3` → `7eb544b7`，旧 UUID API 404，
+    脚本回退 DOM，新 SPA 没有 `Temps restant` → UNKNOWN → exit 0 → 绿勾。
+    """
+    tmp = _tmpdir()
+    _clean(monkeypatch, tmp)
+    verdict.record(Outcome.UNKNOWN, "ACLClouds: 读不到 Temps restant")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = verdict.main([])
+    out = buf.getvalue()
+    assert rc == 1
+    assert "读不到面板数据（UNKNOWN）" in out
+    assert "server UUID" in out
+    # 不能把人引去查续期本身：这是取数失败，不是续期失败
+    assert "续期失败" not in out
 
 
 def test_missing_verdict_is_red_by_default(monkeypatch):
@@ -142,7 +165,7 @@ def test_not_advanced_and_no_target_are_errors():
     assert Outcome.NO_TARGET.is_error is True
     assert Outcome.NOT_ADVANCED.exit_code == 1
     assert Outcome.NO_TARGET.exit_code == 1
-    # 老的「不算错」那几种不能被这次改动带红
+    # 老的「不算错」那几种：UNKNOWN 已在 v0.7.0 移出，其余不能被带红
     for o in (Outcome.RENEWED, Outcome.SKIPPED, Outcome.ALREADY_MAX,
-              Outcome.UNKNOWN, Outcome.TRANSIENT):
+              Outcome.TRANSIENT, Outcome.NEEDS_HUMAN):
         assert o.is_error is False
