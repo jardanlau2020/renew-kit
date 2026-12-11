@@ -1,17 +1,33 @@
 from renewkit.outcome import Outcome, classify_status
 
 
-def test_only_failed_is_error():
-    assert Outcome.FAILED.is_error is True
+def test_error_outcomes_are_the_determined_bad_ones_and_unknown():
+    """v0.7.0：UNKNOWN 从「绿」移进「红」——读不到数等于不知道续没续上。"""
+    for o in (Outcome.FAILED, Outcome.NOT_ADVANCED, Outcome.NO_TARGET, Outcome.UNKNOWN):
+        assert o.is_error is True, o
+        assert o.exit_code == 1, o
+
+
+def test_harmless_outcomes_stay_green():
     for o in (Outcome.RENEWED, Outcome.SKIPPED, Outcome.ALREADY_MAX,
-              Outcome.UNKNOWN, Outcome.TRANSIENT):
-        assert o.is_error is False
+              Outcome.TRANSIENT, Outcome.NEEDS_HUMAN):
+        assert o.is_error is False, o
+        assert o.exit_code == 0, o
 
 
-def test_unknown_is_not_error_but_distinct():
-    assert Outcome.UNKNOWN.exit_code == 0
-    assert Outcome.UNKNOWN.icon == "❓"
+def test_unknown_is_red_but_distinct_from_failure():
+    """UNKNOWN 红，但不能和 FAILED 混成一个语义 —— 告警文案要能分开。"""
+    assert Outcome.UNKNOWN is not Outcome.FAILED
     assert Outcome.UNKNOWN is not Outcome.SKIPPED
+    assert Outcome.UNKNOWN is not Outcome.NEEDS_HUMAN
+    assert Outcome.UNKNOWN.icon == "🟡"
+    assert Outcome.NEEDS_HUMAN.icon == "🙋"
+
+
+def test_needs_human_is_the_old_harmless_unknown():
+    """「⏰ 需人手續期」「已停泊不动手」这类不该标红，它们走 NEEDS_HUMAN。"""
+    assert Outcome.NEEDS_HUMAN.is_error is False
+    assert Outcome.NEEDS_HUMAN.exit_code == 0
 
 
 def test_exit_codes():
