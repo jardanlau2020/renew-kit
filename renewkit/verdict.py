@@ -42,7 +42,7 @@ import os
 import sys
 from pathlib import Path
 
-from .outcome import Outcome
+from .outcome import UNKNOWN_HINT, Outcome
 
 #: 判据文件名（相对 working-directory）
 DEFAULT_FILE = "renewkit-outcome.json"
@@ -149,6 +149,13 @@ def main(argv: list[str] | None = None) -> int:
     detail = str(data.get("detail") or "")
     print(f"{outcome.icon} 续期判据: {outcome.value}" + (f" · {detail}" if detail else ""),
           flush=True)
+    if outcome is Outcome.UNKNOWN:
+        # 文案与「续期失败」分开：这一轮不是「续期失败」，是「一个数都没读到」。
+        # 写成续期失败，人会去查续期逻辑；真正坏的是取数那一步（多半是面板
+        # 节点迁移后 server UUID 变了，API 404 又回退到读不到的 DOM 字段）。
+        print(f"::error::🟡 读不到面板数据（UNKNOWN）· {UNKNOWN_HINT}"
+              + (f" · {detail}" if detail else ""), flush=True)
+        return 1
     if outcome.is_error:
         print(f"::error::续期判据为 {outcome.value} —— 本轮不算续期成功"
               + (f"：{detail}" if detail else ""), flush=True)
