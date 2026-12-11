@@ -78,13 +78,32 @@ def test_skipped_with_timestamp_reads_as_date():
     assert "10-31 12:00 到期" in lines[1]
 
 
-def test_unknown_renders_distinctly_and_does_not_fail_job():
+def test_unknown_renders_distinctly_and_fails_job():
+    """v0.7.0：UNKNOWN 标红，且文案必须与「续期失败」分开。
+
+    这条测试原来断言 `r.exit_code == 0` —— 那正是这次要堵的假绿：
+    读不到数也绿勾，人永远不知道线断了。
+    """
     r = RenewReport("katabump")
     r.add("acct", Outcome.UNKNOWN, detail="未检测到明确提示")
+    assert r.exit_code == 1
+    text = r.render()
+    assert "读不到面板数据（UNKNOWN）" in text
+    assert "server UUID" in text
+    assert "续期失败" not in text
+    assert "🟡" in text
+    assert "需要人工处理" in text          # 报告尾巴要数进「需要人工处理」
+
+
+def test_needs_human_renders_and_stays_green():
+    """「⏰ 需人手續期」「已停泊不动手」不该标红 —— 它们走 NEEDS_HUMAN。"""
+    r = RenewReport("orihost")
+    r.add("srv", Outcome.NEEDS_HUMAN, detail="⏰ 需人手續期")
     assert r.exit_code == 0
     text = r.render()
-    assert "结果未确认" in text
-    assert "❓" in text
+    assert "需要人工处理" in text
+    assert "🙋" in text
+    assert "🟡" not in text
 
 
 def test_shorten_flattens_and_truncates():

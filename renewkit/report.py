@@ -2,7 +2,8 @@
 
 每个仓库原先各写一份中文排版逻辑，这里收成一处：
     · 每台服务器两行：一行结论 + 一行细节
-    · 只有「确定性的坏结果」会让 job 标红（FAILED / NOT_ADVANCED / NO_TARGET）
+    · 只有「确定性的坏结果」和「什么都没读到」会让 job 标红
+      （FAILED / NOT_ADVANCED / NO_TARGET / UNKNOWN）
     · 收尾时发 TG 并返回进程退出码
 """
 from __future__ import annotations
@@ -11,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import env, notify
-from .outcome import Outcome
+from .outcome import UNKNOWN_HINT, Outcome
 from .timeutil import days_left, format_expiry, is_day_count
 
 #: 报告结尾「需要人工处理」要数的结果种类（与 Outcome.is_error 保持一致）
@@ -70,8 +71,15 @@ class TargetResult:
             l1 = f"{o.icon} {self.name} · 上游暂不可用{rem}"
             l2 = f"ℹ️ {self.detail or '面板故障/超时'} · 本次跳过，等下次排程"
         elif o is Outcome.UNKNOWN:
-            l1 = f"{o.icon} {self.name} · 结果未确认{rem}"
-            l2 = f"ℹ️ {self.detail or '操作已执行但读不到明确提示'} · 请留意下次运行"
+            # 文案必须与「续期失败」分开：这一行要告诉人「一个数都没读到」，
+            # 否则会把人引去查「为什么续期失败」，方向从一开始就错了。
+            l1 = f"{o.icon} {self.name} · 读不到面板数据（UNKNOWN）{rem}"
+            l2 = (f"ℹ️ {self.detail or '操作已执行但读不到明确结果'}"
+                  f" · {UNKNOWN_HINT} · 本轮标红")
+        elif o is Outcome.NEEDS_HUMAN:
+            l1 = f"{o.icon} {self.name} · 需要人工处理{rem}"
+            l2 = (f"ℹ️ {self.detail or '需人工在面板操作'}"
+                  " · 不算故障，不自动处理")
         elif o is Outcome.NOT_ADVANCED:
             l1 = f"{o.icon} {self.name} · 到期日未推进{rem}"
             l2 = f"⚠️ {self.detail or '点过续期，剩余天数没有变化'} · 属假绿，请人工确认"
@@ -123,10 +131,13 @@ class RenewReport:
         """最坏的那个结果 —— 按「多值得半夜叫人手起来看」排。
 
         顺序不能只看枚举定义：NOT_ADVANCED（续期没推进）和 NO_TARGET（一个
-        可续对象都没有）都是确定性的坏结果，理应排在 TRANSIENT / UNKNOWN 前面。
+        可续对象都没有）都是确定性的坏结果，理应排在 TRANSIENT 前面。
+        UNKNOWN 自 v0.7.0 起也标红，所以同样排在 TRANSIENT 之前 —— 它比
+        「上游 5xx、下轮会自己好」更需要人看一眼。
+        NEEDS_HUMAN 是通知不是故障，排在 TRANSIENT 之后。
         """
         order = [Outcome.FAILED, Outcome.NOT_ADVANCED, Outcome.NO_TARGET,
-                 Outcome.TRANSIENT, Outcome.UNKNOWN,
+                 Outcome.UNKNOWN, Outcome.TRANSIENT, Outcome.NEEDS_HUMAN,
                  Outcome.RENEWED, Outcome.ALREADY_MAX, Outcome.SKIPPED]
         for o in order:
             if any(r.outcome is o for r in self.results):
